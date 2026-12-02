@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://query.farm/vgi-lint-check/report-v2.json",
   "title": "vgi-lint report",
-  "description": "Stable machine-readable report contract (schema_version 2) emitted by --format json/jsonl/agent. v2 adds `level` (assurance level: how much of the score was actually verified) and `waivers` (the --audit-waivers result).",
+  "description": "Stable machine-readable report contract (schema_version 2) emitted by --format json/jsonl/agent. v2 adds `level` (assurance level: how much of the score was actually verified) and `waivers` (the --audit-waivers result). Optional `agent_tasks` (per-task --agent-check verdicts) was added within v2.",
   "type": "object",
   "required": [
     "tool",
@@ -214,6 +214,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/waiver"
+          }
+        },
+        "agent_tasks": {
+          "type": "array",
+          "description": "Per-task agent-suitability verdicts; present only when --agent-check ran.",
+          "items": {
+            "$ref": "#/$defs/agentTask"
           }
         }
       }
@@ -484,6 +491,68 @@
         },
         "unconfirmed": {
           "type": "boolean"
+        }
+      }
+    },
+    "agentTask": {
+      "type": "object",
+      "required": [
+        "name",
+        "outcome",
+        "grader",
+        "reason",
+        "answer_sql",
+        "expected",
+        "actual",
+        "queries",
+        "attempts",
+        "discoverability",
+        "suggestions"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "pass",
+            "partial",
+            "fail"
+          ]
+        },
+        "grader": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "answer_sql": {
+          "type": "string",
+          "description": "The analyst's answer query (or the run_sql step it named as its answer)."
+        },
+        "expected": {
+          "type": "string",
+          "description": "Preview of the reference result, on a reference mismatch."
+        },
+        "actual": {
+          "type": "string",
+          "description": "Preview of the analyst's result, on a reference mismatch."
+        },
+        "queries": {
+          "type": "integer"
+        },
+        "attempts": {
+          "type": "integer"
+        },
+        "discoverability": {
+          "type": "integer"
+        },
+        "suggestions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     }

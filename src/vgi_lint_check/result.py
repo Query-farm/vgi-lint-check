@@ -13,6 +13,7 @@ from .scoring import QualityScore
 if TYPE_CHECKING:
     from .comparison import Comparison
     from .model import Catalog
+    from .simulate import TaskVerdict
 
 
 @dataclass
@@ -28,6 +29,10 @@ class VersionResult:
     level: LevelReport = field(default_factory=LevelReport)
     # Waiver audit, populated only under --audit-waivers.
     waiver_audit: list[WaiverUsage] = field(default_factory=list)
+    # Per-task agent-suitability verdicts (simulate.TaskVerdict), populated only under
+    # --agent-check. Reported whether or not the VGI920 gate passed, so a passing run
+    # still shows which tasks an agent got wrong.
+    agent_tasks: list[TaskVerdict] = field(default_factory=list)
 
     @property
     def score(self) -> int:

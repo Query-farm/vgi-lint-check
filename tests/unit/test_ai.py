@@ -70,6 +70,17 @@ def test_agent_gate_fires_below_threshold():
     assert out and "50%" in out[0].message and "t1" in out[0].message
 
 
+def test_agent_gate_names_every_failed_task_with_its_reason():
+    cat = F.catalog(F.schema("main"))
+    verdicts = [TaskVerdict(name=f"t{i}", outcome="fail", reason=f"why{i}") for i in range(7)]
+    sim = SimReport("loc", "claude", verdicts, 7, 0)
+    ctx = RuleContext(cat, Config(), sim_report=sim)
+    ctx.severity = Severity.ERROR
+    msg = list(AgentSuitabilityGate().check(ctx))[0].message
+    for i in range(7):  # no truncation after five
+        assert f"t{i} (fail: why{i})" in msg
+
+
 def test_agent_gate_passes_above_threshold():
     cat = F.catalog(F.schema("main"))
     sim = SimReport("loc", "claude", [_verdict("t1", "pass")], 1, 0)  # 100% pass
@@ -104,3 +115,14 @@ def test_score_static_only_when_no_llm_passes():
     cat = F.catalog(F.schema("main", comment="c"))
     q = scoring.compute(cat, [])
     assert q.agent_score is None and q.doc_quality is None and q.score == q.static_score
+
+
+def test_llm_rules_are_split_from_the_rest():
+    """core runs LLM rules after every other rule: the agent pass may perform actions."""
+    from vgi_lint_check.core import _is_llm_rule
+    from vgi_lint_check.rules import select_rules
+
+    rules = select_rules(Config(doc_review=True, agent_check=True))
+    llm = {r.code for r in rules if _is_llm_rule(r)}
+    assert {"VGI180", "VGI920"} <= llm
+    assert "VGI902" not in llm  # example execution runs first, on the worker as attached

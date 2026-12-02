@@ -118,3 +118,50 @@ def test_agent_groups_by_rule_no_cap():
     assert "### VGI111" in out
     assert "`v.main.t24`" in out  # the 25th object — beyond the terminal cap — is present
     assert "more (use" not in out
+
+
+def _report_with_agent_tasks():
+    from vgi_lint_check.simulate import TaskVerdict
+
+    report = build_report(sample_catalog())
+    report.results[0].agent_tasks = [
+        TaskVerdict(name="ok_task", outcome="pass", reason="result matches reference"),
+        TaskVerdict(
+            name="bad_task",
+            outcome="fail",
+            reason="result differs from the reference solution",
+            grader="reference",
+            answer_sql="SELECT [1] AS x",
+            expected='[{"x": 2}]',
+            actual='[{"x": 1}]',
+            suggestions=["add an example"],
+        ),
+    ]
+    return report
+
+
+def test_agent_tasks_reported_in_json_terminal_and_agent_formats():
+    import jsonschema
+
+    from vgi_lint_check.reporting.json_reporter import report_schema
+
+    report = _report_with_agent_tasks()
+    doc = json.loads(reporting.render_json(report))
+    jsonschema.validate(doc, report_schema())
+    tasks = doc["results"][0]["agent_tasks"]
+    assert [t["name"] for t in tasks] == ["ok_task", "bad_task"]
+    assert tasks[1]["actual"] == '[{"x": 1}]' and tasks[1]["answer_sql"] == "SELECT [1] AS x"
+
+    text = reporting.render_terminal(report)
+    assert "Agent tasks" in text and "1/2 passed" in text
+    assert "bad_task" in text and "ok_task" not in text  # only failures are listed
+    assert "SELECT [1] AS x" in text  # rich markup is escaped, not swallowed
+
+    agent = reporting.render_agent(report)
+    assert "agent tasks — 1/2 passed" in agent and "`bad_task` (fail, reference)" in agent
+    assert "suggest: add an example" in agent
+
+
+def test_agent_tasks_omitted_without_agent_check():
+    doc = json.loads(reporting.render_json(build_report(sample_catalog())))
+    assert "agent_tasks" not in doc["results"][0]

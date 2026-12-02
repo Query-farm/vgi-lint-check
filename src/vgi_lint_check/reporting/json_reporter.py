@@ -72,6 +72,23 @@ def _waiver_dict(usage: Any) -> dict[str, Any]:
     }
 
 
+def _agent_task_dict(v: Any) -> dict[str, Any]:
+    """One simulate.TaskVerdict for the report (the per-task agent-suitability result)."""
+    return {
+        "name": v.name,
+        "outcome": v.outcome,
+        "grader": v.grader,
+        "reason": v.reason,
+        "answer_sql": v.answer_sql,
+        "expected": v.expected,
+        "actual": v.actual,
+        "queries": v.queries,
+        "attempts": v.attempts_used,
+        "discoverability": v.path.score,
+        "suggestions": list(v.suggestions),
+    }
+
+
 def to_dict(report: Report) -> dict[str, Any]:
     """Build the stable JSON-contract document for a report."""
     summaries = _rule_summaries()
@@ -90,6 +107,12 @@ def to_dict(report: Report) -> dict[str, Any]:
                 "counts": r.counts(),
                 "findings": [_finding_dict(f, summaries) for f in r.findings],
                 "waivers": [_waiver_dict(u) for u in r.waiver_audit],
+                # Only under --agent-check: every task's verdict, pass or fail.
+                **(
+                    {"agent_tasks": [_agent_task_dict(v) for v in r.agent_tasks]}
+                    if r.agent_tasks
+                    else {}
+                ),
             }
         )
     doc = {

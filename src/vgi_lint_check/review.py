@@ -30,7 +30,7 @@ SCORE_KEYS = ("accuracy", "clarity", "completeness", "audience_fit")
 # Bump when the rubric, the actor preamble, or the CLI system prompt changes, so
 # cached verdicts produced by the old wording are not silently reused. The backend
 # fingerprint (model + this revision) salts every cache key.
-PROMPT_REVISION = "2"
+PROMPT_REVISION = "3"
 _RUBRIC = (
     "You are reviewing the documentation quality of objects exposed by a data "
     "worker, for use by LLM/agent consumers. For EACH object below, judge its "

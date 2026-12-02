@@ -49,6 +49,23 @@ def render_agent(report: Report) -> str:
         if cov:
             out.append(f"coverage: {cov}")
         out.append("")
+        tasks = r.get("agent_tasks") or []
+        if tasks:
+            passed = sum(1 for t in tasks if t["outcome"] == "pass")
+            out.append(f"### agent tasks — {passed}/{len(tasks)} passed")
+            for t in tasks:
+                if t["outcome"] == "pass":
+                    continue
+                out.append(f"- `{t['name']}` ({t['outcome']}, {t['grader']}): {t['reason']}")
+                if t.get("answer_sql"):
+                    out.append(f"  - answer: `{' '.join(t['answer_sql'].split())}`")
+                if t.get("expected"):
+                    out.append(f"  - expected: `{t['expected']}`")
+                if t.get("actual"):
+                    out.append(f"  - actual: `{t['actual']}`")
+                for s in t.get("suggestions") or []:
+                    out.append(f"  - suggest: {s}")
+            out.append("")
         if not r["findings"]:
             out.append("No findings. ✓")
             out.append("")

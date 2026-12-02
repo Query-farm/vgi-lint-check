@@ -98,8 +98,10 @@ class AgentSuitabilityGate(Rule):
         rate = report.pass_rate
         if rate >= threshold:
             return
-        failed = [v.name for v in report.verdicts if not v.passed]
-        shown = ", ".join(failed[:5]) + ("…" if len(failed) > 5 else "")
+        failed = [v for v in report.verdicts if not v.passed]
+        # Name every failed task with why it failed: a truncated list sends the author
+        # to `vgi-lint simulate` just to learn which tasks to look at.
+        detail = "; ".join(f"{v.name} ({v.outcome}: {v.reason})" for v in failed)
         tip = (
             report.suggestions[0]
             if report.suggestions
@@ -112,8 +114,8 @@ class AgentSuitabilityGate(Rule):
             ctx,
             ctx.catalog.id,
             f"agent pass-rate {int(rate * 100)}% is below the {int(threshold * 100)}% bar; "
-            f"{len(failed)} task(s) failed ({shown})",
-            tip,
+            f"{len(failed)} task(s) failed: {detail}",
+            f"{tip} (per-task results: the report's agent_tasks section)",
         )
 
 

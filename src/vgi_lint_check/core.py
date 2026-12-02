@@ -437,7 +437,6 @@ def _lint_one_version(
         resolver = make_link_resolver(config.link_timeout) if needs_net else None
         image_probe = make_image_probe(config.link_timeout) if needs_net else None
         jev_client = _jev_client(config, rules)
-        review_report, sim_report = _run_ai_passes(catalog, con, config, rules, tracer, jev_client)
         jev_report = _run_jev_pass(catalog, jev_client, rules, tracer)
         ctx = RuleContext(
             catalog,
@@ -445,13 +444,20 @@ def _lint_one_version(
             connection=con if needs_con else None,
             link_resolver=resolver,
             image_probe=image_probe,
-            review_report=review_report,
-            sim_report=sim_report,
             jev_report=jev_report,
             tracer=tracer,
         )
+        # Every other rule runs BEFORE the LLM passes: the agent simulation may perform a
+        # worker's actions (call_service, fire_event …), and the execution rules must see
+        # the worker as it was attached, not after an agent changed it.
+        llm_rules = [r for r in rules if _is_llm_rule(r)]
         with _span(tracer, "phase", "run rules"):
-            findings = run(rules, ctx)
+            findings = run([r for r in rules if not _is_llm_rule(r)], ctx)
+        review_report, sim_report = _run_ai_passes(catalog, con, config, rules, tracer, jev_client)
+        if llm_rules:
+            ctx.review_report, ctx.sim_report = review_report, sim_report
+            with _span(tracer, "phase", "run LLM rules"):
+                findings = sorted(findings + run(llm_rules, ctx), key=lambda f: f.sort_key())
         waiver_audit: list[Any] = []
         if config.audit_waivers and config.waivers:
             with _span(tracer, "phase", "audit waivers"):
@@ -483,7 +489,13 @@ def _lint_one_version(
         diff_summary=diff.summary,
         level=level,
         waiver_audit=waiver_audit,
+        agent_tasks=list(sim_report.verdicts) if sim_report else [],
     )
+
+
+def _is_llm_rule(rule: Any) -> bool:
+    """True for a rule that reads an LLM pass (doc review or agent simulation)."""
+    return bool(getattr(rule, "requires_review", False) or getattr(rule, "requires_agent", False))
 
 
 def _doc_quality(report: Any) -> int | None:

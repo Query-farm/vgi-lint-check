@@ -150,6 +150,9 @@ class TaskRun:
     hit_ceiling: bool = False  # exhausted the step budget without a final answer
     actions: list[str] = field(default_factory=list)
     answer_result: tuple[list[str], list[Any]] | None = None
+    # SQL of the run_sql step named by ``final.answer_step`` (its result is the answer,
+    # graded without re-running it — the step may have performed an action).
+    answer_step_sql: str = ""
 
 
 @dataclass
@@ -165,6 +168,11 @@ class TaskVerdict:
     path: PathMetrics = field(default_factory=PathMetrics)
     suggestions: list[str] = field(default_factory=list)
     attempts_used: int = 1
+    # What the analyst answered with, and (for a reference mismatch) compact previews of
+    # both result sets, so a failing task says *how* it failed, not only that it did.
+    answer_sql: str = ""
+    expected: str = ""
+    actual: str = ""
 
     @property
     def passed(self) -> bool:
@@ -581,6 +589,11 @@ def tool_describe_table(
                 ],
                 "examples": [e.sql[:4_000] for e in t.examples[:5] if e.sql],
             }
+    if any(f.schema == schema and f.name == table for f in catalog.iter_all_functions()):
+        return {
+            "error": f"{schema}.{table!r} is a function, not a table — call describe_function "
+            f"with function={table!r} for its arguments and result columns"
+        }
     return {"error": f"no table {schema}.{table!r} — call list_tables to see what exists"}
 
 
@@ -710,6 +723,11 @@ def tool_describe_function(
             if usage:
                 out["usage"] = usage
             return out
+    if any(t.schema == schema and t.name == name for t in catalog.iter_table_like()):
+        return {
+            "error": f"{schema}.{name!r} is a table or view, not a function — call "
+            f"describe_table with table={name!r} for its columns"
+        }
     return {"error": f"no function {schema}.{name!r} — call list_tables to see what exists"}
 
 
@@ -881,8 +899,10 @@ _ACTOR = (
     "source_bindings=[{entity,driver:{input_id}|{entity,max_rows,filters?,order?},"
     "arguments:{physical_arg:{input_column}|{member}|{parameter}},max_output_rows?}]\n"
     '  {"thought":"...","action":"final","answer_sql":"<SELECT whose result IS the answer; '
-    'omit after a successful query_semantic_model>",'
-    '"answer_summary":"...","friction":["missing/confusing metadata, else omit"]}\n\n'
+    'omit after a successful query_semantic_model>","answer_step":<n>?,'
+    '"answer_summary":"...","friction":["missing/confusing metadata, else omit"]}\n'
+    "  — answer_step (instead of answer_sql) names your n-th run_sql call (1-based) whose "
+    "result IS the answer; that result is graded as-is, without running the query again\n\n"
     "RULES (mirror real-agent best practice):\n"
     "- Call describe_table / describe_function to learn columns and signatures before "
     "querying — never guess column or argument names.\n"
@@ -905,6 +925,10 @@ _ACTOR = (
     "omit answer_sql. The semantic result is already the answer; do not recreate or rewrite its "
     "SQL.\n"
     "- Avoid SELECT * in your final answer; select only the columns the task needs.\n"
+    "- When the TASK asks you to perform an action (a documented function that changes "
+    "something, called with SELECT), perform it exactly once with run_sql. Then send final "
+    "with answer_step pointing at that call (or no answer at all when the task only asks for "
+    "the action) — never put the action in answer_sql, which would perform it again.\n"
     "- The orientation listing below is just a starting map — drill in with the tools."
 )
 
@@ -984,6 +1008,7 @@ def run_task(
     queries = 0
     actions: list[str] = []
     answer_result: tuple[list[str], list[Any]] | None = None
+    answer_step_sql = ""
     message = (
         f"{_ACTOR}\n\nORIENTATION (names only — use the tools for detail):\n{listing}\n\n"
         f"TASK: {task.prompt}\n\nBegin: reply with your first JSON action."
@@ -1000,6 +1025,12 @@ def run_task(
             actions.append(kind)
         if kind == "final":
             answer_sql = _as_sql_list(action.get("answer_sql"))
+            step = _answer_step(steps, action.get("answer_step"))
+            if step is not None:
+                # The result was already captured; re-running could repeat an action.
+                answer_sql = []
+                answer_result = (step.cols, _unrender_rows(step.cols, step.rows))
+                answer_step_sql = step.sql
             summary = str(action.get("answer_summary") or "")
             friction = [str(x) for x in (action.get("friction") or [])]
             finished = True
@@ -1109,9 +1140,24 @@ def run_task(
         hit_ceiling=not finished,
         actions=actions,
         answer_result=answer_result,
+        answer_step_sql=answer_step_sql,
     )
     run._cur = cur  # type: ignore[attr-defined]
     return run
+
+
+def _answer_step(steps: list[TaskStep], value: Any) -> TaskStep | None:
+    """The successful run_sql step a ``final.answer_step`` names (1-based), else None."""
+    if isinstance(value, bool) or not isinstance(value, int | str):
+        return None
+    try:
+        index = int(value)
+    except ValueError:
+        return None
+    runs = [s for s in steps if s.action == "run_sql"]
+    if not 1 <= index <= len(runs) or not runs[index - 1].ok:
+        return None
+    return runs[index - 1]
 
 
 def _observation(label: str, result: dict[str, Any]) -> str:
@@ -1157,7 +1203,11 @@ def grade_task(
     cur = getattr(run, "_cur", None) or con.cursor()
     queries = sum(1 for s in run.steps if not s.blocked)
 
-    def mk(outcome: str, reason: str, grader: str) -> TaskVerdict:
+    answer = run.answer_sql[0] if run.answer_sql else run.answer_step_sql
+
+    def mk(
+        outcome: str, reason: str, grader: str, expected: str = "", actual: str = ""
+    ) -> TaskVerdict:
         return TaskVerdict(
             name=task.name,
             outcome=outcome,
@@ -1165,6 +1215,9 @@ def grade_task(
             friction=run.friction,
             queries=queries,
             grader=grader,
+            answer_sql=answer,
+            expected=expected,
+            actual=actual,
         )
 
     successful_tools = {step.action for step in run.steps if step.ok}
@@ -1198,8 +1251,15 @@ def grade_task(
             unordered=task.unordered,
             ignore_column_names=task.ignore_column_names,
         )
-        reason = "result matches reference" if ok else "result differs from the reference solution"
-        return mk("pass" if ok else "fail", reason, "reference")
+        if ok:
+            return mk("pass", "result matches reference", "reference")
+        return mk(
+            "fail",
+            "result differs from the reference solution",
+            "reference",
+            expected=_render_actual(*expected),
+            actual=_render_actual(*actual),
+        )
 
     # Tier 2 — assertion over the analyst's post-session state.
     if task.check_sql:
@@ -1794,6 +1854,13 @@ def render_terminal(report: SimReport) -> str:
         )
         if v.reason:
             out.append(f"    ↳ {v.reason}")
+        if not v.passed:
+            if v.answer_sql:
+                out.append(f"    · answer:   {' '.join(v.answer_sql.split())[:300]}")
+            if v.expected:
+                out.append(f"    · expected: {v.expected}")
+            if v.actual:
+                out.append(f"    · actual:   {v.actual}")
         out.append(
             f"    · path: {p.discovery_calls} lookups, {p.queries} queries" + _path_faults(p)
         )

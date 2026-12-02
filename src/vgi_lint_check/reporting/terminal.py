@@ -10,6 +10,7 @@ import io
 from typing import TYPE_CHECKING, Any
 
 from rich.console import Console
+from rich.markup import escape
 
 from ._collapse import group_by_rule
 from .json_reporter import _rule_summaries, to_dict
@@ -66,6 +67,7 @@ def render_terminal(
         else:
             _print_findings_by_rule(con, r["findings"], summaries, max_per_rule)
         _print_coverage(con, r["coverage"])
+        _print_agent_tasks(con, r.get("agent_tasks") or [])
         dims = []
         if r.get("agent_score") is not None:
             dims.append(f"agent {r['agent_score']}")
@@ -176,6 +178,34 @@ def _print_coverage(con: RichConsole, coverage: dict[str, float | None]) -> None
         con.print("  [bold]Coverage[/bold]")
         for p in parts:
             con.print(f"    {p}")
+
+
+def _print_agent_tasks(con: RichConsole, tasks: list[dict[str, Any]]) -> None:
+    """Print the --agent-check tally and every task that did not pass, with why."""
+    if not tasks:
+        return
+    passed = sum(1 for t in tasks if t["outcome"] == "pass")
+    con.print(f"  [bold]Agent tasks[/bold]  {passed}/{len(tasks)} passed")
+    for t in tasks:
+        if t["outcome"] == "pass":
+            continue
+        mark = "[yellow]~[/yellow]" if t["outcome"] == "partial" else "[red]✗[/red]"
+        con.print(
+            f"    {mark} {escape(t['name'])}  [dim]{escape(t['grader'])}: "
+            f"{escape(t['reason'])}[/dim]"
+        )
+        if t.get("answer_sql"):
+            con.print(f"        [dim]answer:[/dim]   {escape(_clip(t['answer_sql']))}")
+        if t.get("expected"):
+            con.print(f"        [dim]expected:[/dim] {escape(t['expected'])}")
+        if t.get("actual"):
+            con.print(f"        [dim]actual:[/dim]   {escape(t['actual'])}")
+
+
+def _clip(text: str, limit: int = 300) -> str:
+    """One line, at most ``limit`` characters."""
+    flat = " ".join(text.split())
+    return flat if len(flat) <= limit else flat[: limit - 1] + "…"
 
 
 _LEVEL_STYLE = {0: "red", 1: "yellow", 2: "cyan", 3: "green", 4: "bold green"}

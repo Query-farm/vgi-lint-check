@@ -838,3 +838,88 @@ def test_describe_tools_accept_catalog_qualified_schema():
     assert sim.tool_describe_function(cat, "main", "f")["name"] == "f"
     # A genuinely unknown schema still reports not-found.
     assert "error" in sim.tool_describe_function(cat, "nope", "f")
+
+
+# --------------------------------------------------------------------------
+# Actions: answer_step grades an executed step without re-running it
+# --------------------------------------------------------------------------
+class _CountingCon(_Con):
+    """A shared fake that counts how often an action statement executes."""
+
+    def __init__(self, counter):
+        self.counter = counter
+
+    def cursor(self):
+        return _CountingCon(self.counter)
+
+    def execute(self, sql):
+        if "fire_event" in sql:
+            self.counter["fired"] += 1
+            return _Result([("fired",)], ["message"])
+        if "'fired'" in sql:  # the reference: the same row, with no side effect
+            return _Result([("fired",)], ["message"])
+        return super().execute(sql)
+
+
+def test_answer_step_grades_the_executed_step_without_rerunning_it():
+    task = AgentTask(
+        name="fire",
+        prompt="fire an event and return the confirmation",
+        reference_statements=[ExampleStatement(None, "SELECT 'fired' AS message")],
+    )
+    counter = {"fired": 0}
+    backend = _Backend(
+        [
+            json.dumps({"action": "run_sql", "sql": "SELECT message FROM fire_event('x')"}),
+            json.dumps({"action": "final", "answer_step": 1, "answer_summary": "fired"}),
+        ]
+    )
+    v = sim.simulate_tasks(_catalog_with_tasks([task]), _CountingCon(counter), backend).verdicts[0]
+    assert v.outcome == "pass" and v.grader == "reference"
+    assert counter["fired"] == 1  # the action ran once: grading reused its captured result
+    assert v.answer_sql == "SELECT message FROM fire_event('x')"
+    # the analyst is told how to finish an action task
+    assert "answer_step" in backend.prompts[0] and "perform it exactly once" in backend.prompts[0]
+
+
+def test_answer_step_ignores_invalid_or_failed_steps():
+    ok = sim.TaskStep(sql="SELECT 1", ok=True, cols=["n"], rows=[{"n": 1}])
+    bad = sim.TaskStep(sql="SELECT boom", ok=False, error="x")
+    assert sim._answer_step([ok, bad], 1) is ok
+    assert sim._answer_step([ok, bad], "1") is ok
+    assert sim._answer_step([ok, bad], 2) is None  # failed step
+    assert sim._answer_step([ok, bad], 3) is None  # out of range
+    assert sim._answer_step([ok, bad], 0) is None
+    assert sim._answer_step([ok, bad], True) is None
+    assert sim._answer_step([ok, bad], None) is None
+
+
+def test_reference_mismatch_records_answer_and_previews():
+    task = AgentTask(
+        name="classify",
+        prompt="classify",
+        reference_statements=[ExampleStatement(None, "SELECT 'strong' AS band")],
+    )
+    backend = _Backend([json.dumps({"action": "final", "answer_sql": "SELECT 'weak' AS band"})])
+    rep = sim.simulate_tasks(_catalog_with_tasks([task]), _Con(), backend)
+    v = rep.verdicts[0]
+    assert v.outcome == "fail"
+    assert v.answer_sql == "SELECT 'weak' AS band"
+    assert "strong" in v.expected and "weak" in v.actual
+    text = sim.render_terminal(rep)
+    assert "answer:   SELECT 'weak' AS band" in text and "expected:" in text
+
+
+def test_describe_redirects_between_tables_and_functions():
+    cat = F.catalog(
+        F.schema(
+            "main",
+            tables=[F.table("main", "things", comment="c")],
+            functions=[F.func("main", "logbook", description="d")],
+        )
+    )
+    miss = sim.tool_describe_table(cat, "main", "logbook")
+    assert "is a function" in miss["error"] and "describe_function" in miss["error"]
+    miss = sim.tool_describe_function(cat, "main", "things")
+    assert "is a table or view" in miss["error"] and "describe_table" in miss["error"]
+    assert "list_tables" in sim.tool_describe_table(cat, "main", "nope")["error"]

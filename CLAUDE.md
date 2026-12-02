@@ -234,6 +234,18 @@ declared in the catalog tag `vgi.agent_test_tasks` (decoded to `AgentTask`).
   default** on column names + values + order, with per-task `unordered` /
   `ignore_column_names` opt-outs); Tier 2 `check_sql` over post-session state; Tier 3
   LLM judge against `success_criteria`. Friction is always extracted.
+- **Actions and `answer_step`.** A worker's action functions (`SELECT … FROM
+  call_service(…)`) pass `safe_session_sql`, so the analyst performs them with `run_sql`.
+  Grading must never re-execute an action: the analyst ends with `final.answer_step`
+  (the 1-based index of a successful `run_sql` call), and `_answer_step` turns that step's
+  captured result into `answer_result`, graded like a semantic result. Action tasks graded
+  by effect use `check_sql` alone — a `reference_sql` would itself perform the action.
+- **Failures say how they failed.** `TaskVerdict` carries `answer_sql` plus, on a reference
+  mismatch, `expected`/`actual` previews. Every verdict reaches `VersionResult.agent_tasks`
+  and the report (`agent_tasks` in JSON — optional within schema v2 — plus an "Agent tasks"
+  section in terminal/agent output) **whether or not VGI920 fired**: a run at 82% passes the
+  gate but still names the four tasks an agent got wrong. VGI920 itself lists every failed
+  task with its reason (no truncation).
 - **Path scoring (the discoverability signal).** `run_task` records the full
   trajectory (`TaskRun.discovery` trace + `TaskStep.error_kind` + `hit_ceiling`);
   `compute_path_metrics` turns it into a `PathMetrics` score that penalizes *wasted*
