@@ -15,6 +15,7 @@ from ..model import (
     TAG_DOC_LLM,
     TAG_EXAMPLE_QUERIES,
     TAG_REQUIRED_FILTERS,
+    TAG_RESULT_COLUMNS_SCHEMA,
     TAG_SEMANTIC_MEMBERS,
     TAG_SEMANTIC_RELATIONSHIPS,
     Catalog,
@@ -274,6 +275,11 @@ class AgentContextValueBounded(Rule):
                     # must be packed on its relation/function host. It is consumed
                     # structurally and paged/summarized by agent tools, not copied
                     # into prompts as one raw tag value.
+                    limit = 65_536
+                elif key == TAG_RESULT_COLUMNS_SCHEMA:
+                    # The static result schema must list every returned column,
+                    # so a wide function cannot shorten it without lying. Like the
+                    # member model it is parsed into columns, not pasted whole.
                     limit = 65_536
                 elif key == TAG_EXAMPLE_QUERIES or (
                     key == TAG_DOC_LLM and oid.kind is ObjectKind.CATALOG

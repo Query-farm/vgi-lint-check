@@ -351,6 +351,15 @@ def test_vgi417_example_queries_get_8000_char_budget():
     assert "VGI417" in _codes(cat_with(8_001))
 
 
+def test_vgi417_result_columns_schema_gets_65536_char_budget():
+    def cat_with(n: int):
+        fn = F.func("main", "wide", "table", description="d", tags={"vgi.result_columns_schema": "x" * n})
+        return F.catalog(F.schema("main", functions=[fn]))
+
+    assert "VGI417" not in _codes(cat_with(65_536))
+    assert "VGI417" in _codes(cat_with(65_537))
+
+
 def test_vgi310_function_overuses_any():
     all_any = F.func("main", "f", description="d", parameters=["a", "b", "c"])
     all_any.parameter_types[:] = ["ANY", "ANY", "ANY"]
